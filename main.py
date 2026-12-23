@@ -1,56 +1,76 @@
 #!/usr/bin/env python3
-"""ZERO-G RAMEN HAS ESCAPED: one corgi, one cupola, a noodle halo.
+"""Deliver the zero-g ramen corgi illustration to the output folder.
 
-One-image entry: a chubby corgi in a white-and-orange spacesuit and
-clear helmet floats in a cozy cupola over blue Earth, eyes squeezed
-shut, tongue out, slurping ramen with chopsticks while the noodles
-spiral weightlessly into a halo around the helmet. Broth spheres, a
-narutomaki slice and a soft egg drift past like tiny planets; a corgi
-plush watches from the bunk. The gag: in zero gravity the ramen is
-winning, and the corgi could not be happier.
-
-This script copies the shipped entry.png (1024x1024, 577835 bytes)
-to /output/entry.png, verifying PNG magic, IHDR dimensions, the
-1 MiB cap, and sha256 equality of source and copy.
-MAKEFUN_OUTPUT_DIR overrides the destination for local testing.
-Run-verified locally: the copy's sha256 matches exactly.
+The picture itself is the entry: a corgi astronaut inside a cupola,
+slurping a halo of escaped noodles while Earth fills the window.
+This script does no drawing at all. It sanity-checks the shipped
+PNG (magic bytes, IHDR dimensions, a one-mebibyte ceiling) and then
+copies the verified bytes to entry.png under the output directory,
+which MAKEFUN_OUTPUT_DIR can relocate for local runs.
 """
+
 import hashlib
 import os
+import shutil
 import struct
-from pathlib import Path
+import sys
 
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-MAX_BYTES = 1024 * 1024
-EXPECTED_SIZE = (1024, 1024)
-
-
-def check_png(data: bytes, label: str) -> None:
-    if len(data) > MAX_BYTES:
-        raise SystemExit(f"{label}: {len(data)} bytes exceeds 1 MiB cap")
-    if not data.startswith(PNG_MAGIC):
-        raise SystemExit(f"{label}: missing PNG magic bytes")
-    width, height = struct.unpack(">II", data[16:24])
-    if (width, height) != EXPECTED_SIZE:
-        raise SystemExit(f"{label}: {width}x{height}, expected 1024x1024")
+TITLE = "ZERO-G RAMEN HAS ESCAPED"
+BLURB = "One corgi, one cupola, and a noodle halo drifting over Earth."
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+SIZE_CEILING = 1024 * 1024
+EXPECTED_EDGE = 1024
+HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCE = os.path.join(HERE, "entry.png")
 
 
-def main() -> int:
-    source = Path(__file__).resolve().with_name("entry.png")
-    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    dest = out_dir / "entry.png"
-    data = source.read_bytes()
-    check_png(data, "source")
-    digest = hashlib.sha256(data).hexdigest()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(data)
-    copied = dest.read_bytes()
-    check_png(copied, "copy")
-    if hashlib.sha256(copied).hexdigest() != digest:
-        raise SystemExit("copy sha256 mismatch")
-    print(f"wrote {dest} ({len(data)} bytes, 1024x1024, sha256={digest})")
+def read_header(path):
+    """Return (width, height) parsed from the PNG IHDR chunk."""
+    with open(path, "rb") as handle:
+        signature = handle.read(8)
+        if signature != PNG_SIGNATURE:
+            raise SystemExit("entry.png does not start with PNG magic")
+        chunk_length = struct.unpack(">I", handle.read(4))[0]
+        chunk_kind = handle.read(4)
+        if chunk_kind != b"IHDR" or chunk_length < 13:
+            raise SystemExit("first PNG chunk is not a sane IHDR")
+        ihdr = handle.read(13)
+    width, height = struct.unpack(">II", ihdr[:8])
+    return width, height
+
+
+def digest_of(path):
+    """SHA-256 of the whole file, read in modest blocks."""
+    hasher = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(65536), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
+
+
+def main():
+    if not os.path.isfile(SOURCE):
+        raise SystemExit("missing shipped illustration: entry.png")
+    byte_count = os.path.getsize(SOURCE)
+    if byte_count == 0 or byte_count > SIZE_CEILING:
+        raise SystemExit(f"entry.png is {byte_count} bytes, outside the gate")
+    width, height = read_header(SOURCE)
+    if (width, height) != (EXPECTED_EDGE, EXPECTED_EDGE):
+        raise SystemExit(f"unexpected canvas {width}x{height}, want square 1024")
+    destination_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    os.makedirs(destination_dir, exist_ok=True)
+    destination = os.path.join(destination_dir, "entry.png")
+    if os.path.abspath(destination) != os.path.abspath(SOURCE):
+        shutil.copyfile(SOURCE, destination)
+    source_digest = digest_of(SOURCE)
+    if digest_of(destination) != source_digest:
+        raise SystemExit("delivered copy does not match the shipped bytes")
+    print(TITLE)
+    print(BLURB)
+    print(f"entry.png {width}x{height}, {byte_count} bytes, sha256 {source_digest}")
+    print(f"delivered to {destination}")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
